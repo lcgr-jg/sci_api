@@ -34,6 +34,7 @@ FRAME_NAMES = [
     "processing_ownership",
     "operating_rate_ownership",
     "balance_monthly",
+    "balance_full",
     "consumption",
     "consumption_national",
     "kerosene_refueling",

@@ -1,0 +1,6 @@
+ticker,role,start,end,n_obs,frequency,expected_unit,bbg_crncy,bbg_quote_units,bbg_name,latest,median,min,max,missing_weekdays_in_span,span_calendar_days,unit_check
+CO1 Comdty,brent_front,2016-01-13,2026-11-25,2807,daily (business),USD/bbl,USD,USD/bbl.,Generic 1st 'CO' Future,90.98,69.56,19.33,127.98,29,3970,ok (expected)
+DAT1 Comdty,dubai_swap_front,2019-04-15,2026-11-25,1964,daily (business),USD/bbl,USD,USD/bbl.,Generic 1st 'DAT' Future,90.02,73.815,19.465,136.412,24,2782,ok (expected)
+CNY REGN Curncy,usdcny,2016-01-13,2026-11-25,2640,daily (business),CNY per USD,CNY,,China Renminbi Spot,6.6751,6.8718,6.269,7.3463,196,3970,ok (expected)
+CNNDGPSD Index,cap_gasoline_shandong,2016-01-13,2026-11-13,214,irregular (median gap 14.0d),CNY/t,CNY,CNY/metric tonne,China Guided Retail Price Stan,10400.0,8872.5,6730.0,11590.0,2614,3958,consistent with CNY/t (median >= 500)
+CNNDDPSD Index,cap_diesel_shandong,2016-01-13,2026-11-13,214,irregular (median gap 14.0d),CNY/t,CNY,CNY/metric tonne,China Guided Retail Price Stan,9340.0,7867.5,5785.0,10485.0,2614,3958,consistent with CNY/t (median >= 500)

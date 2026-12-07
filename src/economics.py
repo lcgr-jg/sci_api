@@ -1,4 +1,4 @@
-"""Economics tab — profit-model WoW drivers and waterfalls."""
+"""Economics tab — profit-model WoW drivers, waterfalls, and price grapher."""
 
 from __future__ import annotations
 
@@ -6,6 +6,9 @@ import math
 
 import pandas as pd
 import plotly.graph_objects as go
+
+from src.filters import filter_by_date_range
+from src.units import DEFAULT_BARRELS_PER_MT
 
 _TAX_LINE_ITEMS = (
     "Gasoline consumption tax",
@@ -19,6 +22,40 @@ _TAX_LINE_ITEMS = (
     "Urban construction tax",
     "Education surtax",
 )
+
+# Preset buckets for the price grapher — compare slate vs feedstock incentives.
+_REFINED_PRICE_PRODUCTS = frozenset(
+    {
+        "Gasoline",
+        "Diesel",
+        "Kerosene",
+        "Jet fuel",
+        "LPG",
+        "Propane",
+        "Petroleum coke",
+        "Slurry oil",
+    }
+)
+_PETCHEM_PRICE_PRODUCTS = frozenset(
+    {
+        "PX",
+        "Benzene",
+        "Toluene",
+        "PP",
+        "LLDPE",
+        "EVA",
+        "Butadiene",
+        "Styrene",
+        "Phenol",
+        "Acetone",
+        "BPA",
+        "MMA",
+        "Ethylene glycol",
+        "Ethylene oxide",
+        "Acrylonitrile",
+    }
+)
+_FEEDSTOCK_MARKERS = ("Brent", "WTI")
 
 
 def _fmt(val: float | None, digits: int = 1) -> float | None:
@@ -483,5 +520,259 @@ def fig_profit_waterfall(
         ),
         yaxis_title="RMB mn",
         showlegend=False,
+    )
+    return fig
+
+
+# ---------------------------------------------------------------------------
+# Price grapher — product / feedstock price levels for incentive comparison
+# ---------------------------------------------------------------------------
+
+
+def _norm_factor(name: str) -> str:
+    # SCI factor labels sometimes carry trailing spaces (e.g. "Styrene ").
+    return str(name).strip()
+
+
+def _factor_series(
+    margins: pd.DataFrame,
+    *,
+    refinery_type: str,
+    factor: str,
+    section: str | None = None,
+) -> pd.Series:
+    """week_start → value for one model factor (latest duplicate wins)."""
+    if margins.empty:
+        return pd.Series(dtype=float)
+    mask = (margins["refinery_type"] == refinery_type) & (
+        margins["factor"].map(_norm_factor) == _norm_factor(factor)
+    )
+    if section is not None:
+        mask = mask & (margins["section"] == section)
+    sub = margins.loc[mask, ["week_start", "value"]]
+    if sub.empty:
+        return pd.Series(dtype=float)
+    return (
+        sub.sort_values("week_start")
+        .drop_duplicates("week_start", keep="last")
+        .set_index("week_start")["value"]
+        .astype(float)
+    )
+
+
+def available_price_products(margins: pd.DataFrame, refinery_type: str) -> list[str]:
+    """Product-price factors present in the selected SCI refinery model."""
+    if margins.empty:
+        return []
+    sub = margins[
+        (margins["refinery_type"] == refinery_type)
+        & (margins["section"] == "Product price")
+    ]
+    if sub.empty:
+        return []
+    return sorted({_norm_factor(f) for f in sub["factor"].dropna().unique()})
+
+
+def price_product_options(
+    margins: pd.DataFrame,
+    refinery_type: str,
+) -> list[dict[str, str]]:
+    """Dropdown options: model products + Brent/WTI feedstock markers."""
+    products = available_price_products(margins, refinery_type)
+    opts = [{"label": p, "value": p} for p in products]
+    for marker in _FEEDSTOCK_MARKERS:
+        opts.append({"label": f"{marker} (feedstock)", "value": marker})
+    return opts
+
+
+def resolve_price_selection(
+    margins: pd.DataFrame,
+    *,
+    refinery_type: str,
+    preset: str | None,
+    current: list[str] | None,
+) -> list[str]:
+    """
+    Map preset → product list for the selected model.
+
+    Presets only include series that exist for that refinery type (plus markers).
+    """
+    products = available_price_products(margins, refinery_type)
+    product_set = set(products)
+    preset_key = (preset or "refined").lower()
+
+    if preset_key == "feedstock":
+        return list(_FEEDSTOCK_MARKERS)
+    if preset_key == "refined":
+        chosen = [p for p in products if p in _REFINED_PRICE_PRODUCTS]
+        return chosen or products[:2] or list(_FEEDSTOCK_MARKERS)
+    if preset_key == "petchem":
+        chosen = [p for p in products if p in _PETCHEM_PRICE_PRODUCTS]
+        return chosen or products[:3] or list(_FEEDSTOCK_MARKERS)
+    if preset_key == "all":
+        return products + list(_FEEDSTOCK_MARKERS)
+
+    # Keep prior multi-select where still valid; fall back to refined default.
+    kept = [p for p in (current or []) if p in product_set or p in _FEEDSTOCK_MARKERS]
+    if kept:
+        return kept
+    return resolve_price_selection(
+        margins, refinery_type=refinery_type, preset="refined", current=None
+    )
+
+
+def _price_mode_label(price_mode: str) -> str:
+    return {
+        "rmb_mt": "RMB/mt",
+        "usd_mt": "USD/mt",
+        "indexed": "Index (100 = first week)",
+    }.get(price_mode, price_mode)
+
+
+def _to_display_series(
+    series: pd.Series,
+    *,
+    kind: str,
+    price_mode: str,
+    fx: pd.Series,
+) -> pd.Series:
+    """
+    Convert raw SCI series into the grapher display unit.
+
+    kind: "product" (RMB/mt) or "crude" ($/bbl markers).
+    Indexed mode rebases after unit conversion so product vs feedstock stays
+    comparable in the same chart.
+    """
+    if series.empty:
+        return series
+
+    if kind == "product":
+        if price_mode == "usd_mt":
+            aligned = pd.concat([series.rename("px"), fx.rename("fx")], axis=1).dropna()
+            if aligned.empty:
+                return pd.Series(dtype=float)
+            levels = aligned["px"] / aligned["fx"]
+        else:
+            # rmb_mt and indexed both start from RMB/mt levels
+            levels = series
+    else:
+        # Crude markers: $/bbl → RMB/mt or USD/mt via FX and desk bbl/mt.
+        if price_mode == "usd_mt":
+            levels = series * DEFAULT_BARRELS_PER_MT
+        elif price_mode == "rmb_mt":
+            aligned = pd.concat([series.rename("px"), fx.rename("fx")], axis=1).dropna()
+            if aligned.empty:
+                return pd.Series(dtype=float)
+            levels = aligned["px"] * aligned["fx"] * DEFAULT_BARRELS_PER_MT
+        else:
+            # Indexed from RMB/mt crude equivalent so FX moves still matter.
+            aligned = pd.concat([series.rename("px"), fx.rename("fx")], axis=1).dropna()
+            if aligned.empty:
+                return pd.Series(dtype=float)
+            levels = aligned["px"] * aligned["fx"] * DEFAULT_BARRELS_PER_MT
+
+    levels = levels.dropna().sort_index()
+    if price_mode != "indexed" or levels.empty:
+        return levels
+
+    base = float(levels.iloc[0])
+    if base == 0 or math.isnan(base):
+        return pd.Series(dtype=float)
+    return levels / base * 100.0
+
+
+def fig_price_grapher(
+    margins: pd.DataFrame,
+    *,
+    refinery_type: str,
+    products: list[str] | None,
+    price_mode: str = "rmb_mt",
+    date_range: str = "2y",
+) -> go.Figure:
+    """
+    Multi-series weekly price chart for the selected SCI refinery model.
+
+    Products are model RMB/mt quotes; Brent/WTI are converted onto the same
+    axis so soft product prices vs feedstock read as an incentive signal.
+    """
+    mode = price_mode or "rmb_mt"
+    selected = [p for p in (products or []) if p]
+    if not selected:
+        return go.Figure().update_layout(title="Select one or more products to plot")
+
+    fx = _factor_series(
+        margins,
+        refinery_type=refinery_type,
+        factor="USD to RMB Exchange Rate",
+    )
+    ylab = _price_mode_label(mode)
+    fig = go.Figure()
+    plotted = 0
+
+    for name in selected:
+        is_marker = name in _FEEDSTOCK_MARKERS
+        raw = _factor_series(
+            margins,
+            refinery_type=refinery_type,
+            factor=name,
+            section="Cost" if is_marker else "Product price",
+        )
+        if raw.empty and is_marker:
+            # Markers are duplicated across models; fall back to any type.
+            raw = _factor_series(margins, refinery_type=refinery_type, factor=name)
+            if raw.empty and not margins.empty:
+                any_type = margins.loc[
+                    margins["factor"].map(_norm_factor) == name, "refinery_type"
+                ]
+                if not any_type.empty:
+                    raw = _factor_series(
+                        margins,
+                        refinery_type=str(any_type.iloc[0]),
+                        factor=name,
+                    )
+
+        display = _to_display_series(
+            raw,
+            kind="crude" if is_marker else "product",
+            price_mode=mode,
+            fx=fx,
+        )
+        if display.empty:
+            continue
+
+        df = filter_by_date_range(
+            display.rename("value").rename_axis("week_start").reset_index(),
+            "week_start",
+            date_range,
+        )
+        if df.empty:
+            continue
+
+        fig.add_trace(
+            go.Scatter(
+                x=df["week_start"],
+                y=df["value"],
+                name=f"{name}{'*' if is_marker else ''}",
+                mode="lines",
+                line=dict(width=2, dash="dot" if is_marker else "solid"),
+                hovertemplate=f"{name}<br>%{{x|%Y-%m-%d}}<br>%{{y:.2f}} {ylab}<extra></extra>",
+            )
+        )
+        plotted += 1
+
+    if plotted == 0:
+        return go.Figure().update_layout(
+            title=f"No price series available — {refinery_type}"
+        )
+
+    fig.update_layout(
+        title=(
+            f"Price grapher — {refinery_type}"
+            f"<br><sup>{ylab} · feedstock markers (*) converted to same unit</sup>"
+        ),
+        yaxis_title=ylab,
+        hovermode="x unified",
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0),
+        height=480,
     )
     return fig

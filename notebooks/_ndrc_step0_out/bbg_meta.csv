@@ -1,0 +1,6 @@
+ticker,NAME,CRNCY,PX_LAST,LAST_UPDATE_DT,QUOTE_UNITS,PRIMARY_EXCHANGE_NAME,via
+CO1 Comdty,Generic 1st 'CO' Future,USD,90.98,2026-11-25,USD/bbl.,,bpipe
+DAT1 Comdty,Generic 1st 'DAT' Future,USD,90.02,2026-11-25,USD/bbl.,,bpipe
+CNY REGN Curncy,China Renminbi Spot,CNY,6.6751,2026-11-25,,,bpipe
+CNNDGPSD Index,China Guided Retail Price Stan,CNY,10400.0,2026-11-13,CNY/metric tonne,,bpipe
+CNNDDPSD Index,China Guided Retail Price Stan,CNY,9340.0,2026-11-13,CNY/metric tonne,,bpipe

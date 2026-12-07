@@ -57,8 +57,16 @@ def fig_oil_grade_totals(
     city: str,
     date_range: str,
     unit: str,
+    bar_mode: str = "stack",
 ) -> go.Figure:
-    """Monthly primary vs secondary feedstock totals."""
+    """
+    Monthly primary vs secondary feedstock totals.
+
+    bar_mode:
+      stack – default; column height = total intake, gold band = secondary share
+      group – side-by-side levels when comparing the two streams directly
+    """
+    mode = "stack" if bar_mode not in ("stack", "group") else bar_mode
     sub = filter_by_date_range(_filter_city(oil_grade, city), "month_start", date_range)
     if sub.empty:
         return go.Figure().update_layout(title="No oil-grade processing data")
@@ -75,47 +83,89 @@ def fig_oil_grade_totals(
         .sum()
         .sort_values("month_start")
     )
+
+    # Align months so stacked hover can show a consistent total.
+    months = sorted(
+        set(primary["month_start"].tolist()) | set(secondary["month_start"].tolist())
+    )
+    prim_map = primary.set_index("month_start")["volume_kt"] if not primary.empty else pd.Series(dtype=float)
+    sec_map = (
+        secondary.set_index("month_start")["volume_kt"] if not secondary.empty else pd.Series(dtype=float)
+    )
+    aligned = pd.DataFrame(
+        {
+            "month_start": months,
+            "primary_kt": [float(prim_map.get(m, 0.0) or 0.0) for m in months],
+            "secondary_kt": [float(sec_map.get(m, 0.0) or 0.0) for m in months],
+        }
+    )
+    if aligned.empty:
+        return go.Figure().update_layout(title="No oil-grade processing data")
+
     ylab = volume_label(unit)
+    y_prim = convert_volume_series(
+        aligned["primary_kt"],
+        unit,
+        freq="monthly",
+        dates=aligned["month_start"],
+        product="crude",
+    )
+    y_sec = convert_volume_series(
+        aligned["secondary_kt"],
+        unit,
+        freq="monthly",
+        dates=aligned["month_start"],
+        product="crude",
+    )
+    y_tot = y_prim + y_sec
+
     fig = go.Figure()
-    if not primary.empty:
-        y = convert_volume_series(
-            primary["volume_kt"],
-            unit,
-            freq="monthly",
-            dates=primary["month_start"],
-            product="crude",
+    # Primary at the base when stacked so the top edge reads as total intake.
+    fig.add_trace(
+        go.Bar(
+            x=aligned["month_start"],
+            y=y_prim,
+            name="Primary feedstock",
+            marker_color="#58a6ff",
+            customdata=list(zip(y_sec, y_tot)),
+            hovertemplate=(
+                "%{x|%Y-%m}<br>Primary: %{y:,.0f} "
+                + ylab
+                + "<br>Secondary: %{customdata[0]:,.0f} "
+                + ylab
+                + "<br>Total: %{customdata[1]:,.0f} "
+                + ylab
+                + "<extra></extra>"
+            ),
         )
-        fig.add_trace(
-            go.Bar(
-                x=primary["month_start"],
-                y=y,
-                name="Primary feedstock",
-                marker_color="#58a6ff",
-            )
+    )
+    fig.add_trace(
+        go.Bar(
+            x=aligned["month_start"],
+            y=y_sec,
+            name="Secondary feedstock",
+            marker_color="#e3b341",
+            customdata=list(zip(y_prim, y_tot)),
+            hovertemplate=(
+                "%{x|%Y-%m}<br>Secondary: %{y:,.0f} "
+                + ylab
+                + "<br>Primary: %{customdata[0]:,.0f} "
+                + ylab
+                + "<br>Total: %{customdata[1]:,.0f} "
+                + ylab
+                + "<extra></extra>"
+            ),
         )
-    if not secondary.empty:
-        y = convert_volume_series(
-            secondary["volume_kt"],
-            unit,
-            freq="monthly",
-            dates=secondary["month_start"],
-            product="crude",
-        )
-        fig.add_trace(
-            go.Bar(
-                x=secondary["month_start"],
-                y=y,
-                name="Secondary feedstock",
-                marker_color="#e3b341",
-            )
-        )
+    )
     city_lbl = city if city not in (None, "", "All") else "all cities"
+    mode_lbl = "stacked total" if mode == "stack" else "grouped"
     fig.update_layout(
-        title=f"Shandong independent feedstock — {city_lbl} ({ylab})",
-        barmode="group",
+        title=f"Shandong independent feedstock — {city_lbl} ({ylab}, {mode_lbl})",
+        barmode=mode,
         xaxis_title="Month",
         yaxis_title=ylab,
         legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0),
+        hovermode="x unified",
     )
     return fig
 

@@ -1,0 +1,3 @@
+basket_usd_avg,d_basket_cny_t,raw_delta,carry_in,expected_delta,clears_threshold,band,n_realised,n_filled,product
+91.38739,-248.82606340684833,-243.15654359756243,0.0,-243.15654359756243,True,taper_80_130,8,2,gasoline
+91.38739,-248.82606340684833,-234.01956564309364,0.0,-234.01956564309364,True,taper_80_130,8,2,diesel

@@ -8,13 +8,14 @@ Tabs
 ----
 0  Crude Runs     – weekly/monthly processing & operating rates
 1  Processing & Operating rate – provincial CDU volume/rate by owner vs refinery map
-2  Products       – gasoline/diesel output + national commercial stocks + weekly change table
-3  Shandong       – independent refinery city stocks
-4  Economics      – refinery margins vs runs + WoW profit drivers / waterfall
-5  Seasonal         – year-over-year crude runs & product output by month
-6  Consumption      – national demand seasonality, MoM/YoY, mobility vs gasoline/diesel
-7  Petchem          – chemical output seasonality, weekly trends, inventories + MoM/YoY table
-8  Monthly Detail – provincial processing by ownership
+                       + monthly province lines by ownership
+2  Balance        – SCI supply-demand balance grid (edit forecast) + actual/forecast charts
+3  Products       – gasoline/diesel output + national commercial stocks + weekly change table
+4  Shandong       – independent refinery city stocks
+5  Economics      – refinery margins vs runs + WoW profit drivers / waterfall + price grapher
+6  Seasonal         – year-over-year crude runs & product output by month
+7  Consumption      – national demand seasonality, MoM/YoY, mobility vs gasoline/diesel
+8  Petchem          – chemical output seasonality, weekly trends, inventories + MoM/YoY table
 9  Regional       – geographic runs, output & consumption comparison
 10 Exports        – refined product shipping, quotas, forward forecast tracker & monthly export table
 11 Crude Imports  – foreign/domestic crude shipping, fleet/grades & independent import quotas
@@ -32,7 +33,7 @@ import dash_bootstrap_components as dbc
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
-from dash import Input, Output, dcc, html
+from dash import Input, Output, State, dcc, html
 from dash import dash_table
 from plotly.subplots import make_subplots
 
@@ -110,9 +111,12 @@ from src.change_tables import (
     runs_scorecard_style,
 )
 from src.economics import (
+    fig_price_grapher,
     fig_profit_waterfall,
+    price_product_options,
     profit_driver_scorecard,
     profit_driver_scorecard_style,
+    resolve_price_selection,
 )
 from src.crude_shipping import (
     fig_crude_discharge_lag_trend,
@@ -137,6 +141,16 @@ from src.oil_grade import (
     fig_oil_grade_origin_mix,
     fig_oil_grade_top_grades,
     fig_oil_grade_totals,
+)
+from src.balance import (
+    BALANCE_PRODUCTS,
+    build_wide_table,
+    default_chart_metrics,
+    fig_balance_lines,
+    is_driver,
+    overrides_from_table_edit,
+    product_metrics,
+    table_months,
 )
 from src.mobility import (
     fig_diesel_vs_trucks,
@@ -982,6 +996,84 @@ def _build_layout() -> dbc.Container:
                         ],
                     ),
                     dbc.Tab(
+                        label="Balance",
+                        children=[
+                            dcc.Store(id="balance-overrides", data={}),
+                            html.P(
+                                "SCI 01.Balance supply–demand (kt). Actual months are locked; "
+                                "forecast columns (amber, *E) are editable drivers — totals and "
+                                "ending stocks recompute. Chart uses full history (2021+) when "
+                                "loaded with --history; solid = actual, dashed = forecast.",
+                                className="text-muted small mt-2 mb-1",
+                            ),
+                            dbc.Row(
+                                [
+                                    dbc.Col(
+                                        _dropdown(
+                                            id="balance-product",
+                                            options=[
+                                                {"label": p, "value": p}
+                                                for p in BALANCE_PRODUCTS
+                                            ],
+                                            value="Crude",
+                                        ),
+                                        width=2,
+                                    ),
+                                    dbc.Col(
+                                        dcc.Dropdown(
+                                            id="balance-chart-metrics",
+                                            options=[],
+                                            value=[],
+                                            multi=True,
+                                            placeholder="Chart line items…",
+                                            className="dashboard-dropdown",
+                                            style={
+                                                "backgroundColor": "#21262d",
+                                                "color": "#e6edf3",
+                                            },
+                                        ),
+                                        width=7,
+                                    ),
+                                    dbc.Col(
+                                        dbc.Button(
+                                            "Reset to SCI",
+                                            id="balance-reset",
+                                            color="secondary",
+                                            outline=True,
+                                            size="sm",
+                                            className="mt-1",
+                                        ),
+                                        width=3,
+                                    ),
+                                ],
+                                className="mt-2 g-2",
+                            ),
+                            html.Div(
+                                _dark_datatable(
+                                    id="balance-table",
+                                    columns=[{"name": "Line item", "id": "metric"}],
+                                    data=[],
+                                    editable=True,
+                                    page_size=20,
+                                    style_table={"overflowX": "auto", "maxHeight": "520px"},
+                                    style_cell_conditional=[
+                                        {
+                                            "if": {"column_id": "metric"},
+                                            "textAlign": "left",
+                                            "minWidth": "180px",
+                                            "width": "180px",
+                                        }
+                                    ],
+                                ),
+                                className="mt-3 mb-2",
+                            ),
+                            dcc.Graph(
+                                id="balance-chart",
+                                config={"displayModeBar": True},
+                            ),
+                        ],
+                    ),
+                    dbc.Tab(
                         label="Processing & Operating rate",
                         children=[
                             html.P(
@@ -1032,6 +1124,38 @@ def _build_layout() -> dbc.Container:
                             dcc.Graph(id="po-heatmap-chart", config={"displayModeBar": True}),
                             dcc.Graph(id="po-province-bars-chart", config={"displayModeBar": True}),
                             dcc.Graph(id="po-timeseries-chart", config={"displayModeBar": True}),
+                            html.H5(
+                                "Monthly processing by province",
+                                className="mt-4 mb-1",
+                            ),
+                            html.P(
+                                "Top provinces for the selected owner — same SCI ownership "
+                                "processing sheet as the map/heatmap above "
+                                "(FEEDSTOCK PRIMARY PROCESSING UNITS).",
+                                className="text-muted small mb-2",
+                            ),
+                            dbc.Row(
+                                dbc.Col(
+                                    _dropdown(
+                                        id="ownership-select",
+                                        options=[
+                                            {"label": o, "value": o}
+                                            for o in sorted(
+                                                FRAMES["processing_ownership"][
+                                                    "ownership"
+                                                ].unique()
+                                            )
+                                        ],
+                                        value="Independent refinery",
+                                    ),
+                                    width=4,
+                                ),
+                                className="g-2 mb-2",
+                            ),
+                            dcc.Graph(
+                                id="monthly-processing-chart",
+                                config={"displayModeBar": True},
+                            ),
                         ],
                     ),
                     dbc.Tab(
@@ -1222,6 +1346,57 @@ def _build_layout() -> dbc.Container:
                                 ),
                                 className="mb-3",
                             ),
+                            html.H5("Price grapher", className="mt-4 mb-1"),
+                            html.P(
+                                "Compare product slate vs feedstock for the selected refinery model. "
+                                "Soft product prices vs Brent/WTI can flag demand / run incentives. "
+                                "Feedstock markers are converted onto the same unit as products.",
+                                className="text-muted small mb-2",
+                            ),
+                            dbc.Row(
+                                [
+                                    dbc.Col(
+                                        _dropdown(
+                                            id="econ-price-preset",
+                                            options=[
+                                                {"label": "Refined products", "value": "refined"},
+                                                {"label": "Petchem", "value": "petchem"},
+                                                {"label": "Feedstock (Brent/WTI)", "value": "feedstock"},
+                                                {"label": "All in model", "value": "all"},
+                                                {"label": "Custom selection", "value": "custom"},
+                                            ],
+                                            value="refined",
+                                        ),
+                                        width=3,
+                                    ),
+                                    dbc.Col(
+                                        dcc.Dropdown(
+                                            id="econ-price-products",
+                                            options=[],
+                                            value=[],
+                                            multi=True,
+                                            placeholder="Select products…",
+                                            className="dashboard-dropdown",
+                                            style={"backgroundColor": "#21262d", "color": "#e6edf3"},
+                                        ),
+                                        width=6,
+                                    ),
+                                    dbc.Col(
+                                        _dropdown(
+                                            id="econ-price-mode",
+                                            options=[
+                                                {"label": "RMB/mt", "value": "rmb_mt"},
+                                                {"label": "USD/mt", "value": "usd_mt"},
+                                                {"label": "Indexed (100)", "value": "indexed"},
+                                            ],
+                                            value="rmb_mt",
+                                        ),
+                                        width=3,
+                                    ),
+                                ],
+                                className="g-2 mb-2",
+                            ),
+                            dcc.Graph(id="econ-price-chart", config={"displayModeBar": True}),
                         ],
                     ),
                     dbc.Tab(
@@ -2106,6 +2281,23 @@ def _build_layout() -> dbc.Container:
                                         ),
                                         width=3,
                                     ),
+                                    dbc.Col(
+                                        _dropdown(
+                                            id="oil-grade-bar-mode",
+                                            options=[
+                                                {
+                                                    "label": "Stacked (total intake)",
+                                                    "value": "stack",
+                                                },
+                                                {
+                                                    "label": "Grouped (compare streams)",
+                                                    "value": "group",
+                                                },
+                                            ],
+                                            value="stack",
+                                        ),
+                                        width=3,
+                                    ),
                                 ],
                                 className="mt-2 g-2",
                             ),
@@ -2145,26 +2337,6 @@ def _build_layout() -> dbc.Container:
                                 id="oil-grade-mix-chart",
                                 config={"displayModeBar": True},
                             ),
-                        ],
-                    ),
-                    dbc.Tab(
-                        label="Monthly Detail",
-                        children=[
-                            dbc.Row(
-                                dbc.Col(
-                                    _dropdown(
-                                        id="ownership-select",
-                                        options=[
-                                            {"label": o, "value": o}
-                                            for o in sorted(FRAMES["processing_ownership"]["ownership"].unique())
-                                        ],
-                                        value="Independent refinery",
-                                    ),
-                                    width=4,
-                                    className="mt-2",
-                                )
-                            ),
-                            dcc.Graph(id="monthly-processing-chart", config={"displayModeBar": True}),
                         ],
                     ),
                 ],
@@ -2210,6 +2382,101 @@ def update_runs_charts(unit, date_range):
         records,
         subtitle,
     )
+
+
+@app.callback(
+    Output("balance-chart-metrics", "options"),
+    Output("balance-chart-metrics", "value"),
+    Input("balance-product", "value"),
+)
+def update_balance_metric_options(product):
+    prod = product or "Crude"
+    opts = [{"label": m, "value": m} for m in product_metrics(prod)]
+    return opts, default_chart_metrics(prod)
+
+
+@app.callback(
+    Output("balance-overrides", "data"),
+    Input("balance-reset", "n_clicks"),
+    Input("balance-table", "data_timestamp"),
+    State("balance-table", "data_previous"),
+    State("balance-table", "data"),
+    State("balance-product", "value"),
+    State("unit-select", "value"),
+    State("balance-overrides", "data"),
+    prevent_initial_call=True,
+)
+def update_balance_overrides(
+    reset_clicks, _ts, data_prev, data_curr, product, unit, overrides
+):
+    """Capture forecast driver edits into session store; Reset clears them."""
+    triggered = dash.ctx.triggered_id
+    if triggered == "balance-reset":
+        return {}
+
+    overrides = dict(overrides or {})
+    prod = product or "Crude"
+    unit = unit if unit in ("kt", "kbd") else "kt"
+    if not data_curr or not data_prev:
+        return overrides
+
+    # Diff previous vs current rows to find edited cells.
+    prev_by_metric = {r.get("metric"): r for r in data_prev if r.get("metric")}
+    months_meta = {
+        m["col_id"]: m
+        for m in table_months(FRAMES.get("balance_full", pd.DataFrame()))
+    }
+    for row in data_curr:
+        metric = row.get("metric")
+        if not metric or not is_driver(prod, metric):
+            continue
+        prev = prev_by_metric.get(metric) or {}
+        for col_id, meta in months_meta.items():
+            if not meta.get("is_forecast"):
+                continue
+            new_val = row.get(col_id)
+            old_val = prev.get(col_id)
+            if new_val == old_val:
+                continue
+            patch = overrides_from_table_edit(
+                product=prod,
+                metric=metric,
+                col_id=col_id,
+                value=new_val,
+                unit=unit,
+                month_start=meta["month_start"],
+            )
+            overrides.update(patch)
+    return overrides
+
+
+@app.callback(
+    Output("balance-table", "columns"),
+    Output("balance-table", "data"),
+    Output("balance-table", "style_data_conditional"),
+    Output("balance-chart", "figure"),
+    Input("balance-product", "value"),
+    Input("balance-chart-metrics", "value"),
+    Input("unit-select", "value"),
+    Input("date-range-select", "value"),
+    Input("balance-overrides", "data"),
+)
+def update_balance_tab(product, metrics, unit, date_range, overrides):
+    bal = FRAMES.get("balance_full", pd.DataFrame())
+    prod = product or "Crude"
+    unit = unit if unit in ("kt", "kbd") else "kt"
+    cols, data, styles = build_wide_table(
+        bal, product=prod, unit=unit, overrides=overrides or {}
+    )
+    fig = fig_balance_lines(
+        bal,
+        product=prod,
+        metrics=metrics or default_chart_metrics(prod),
+        unit=unit,
+        date_range=date_range or "full",
+        overrides=overrides or {},
+    )
+    return cols, data, styles, _apply_dark(fig)
 
 
 @app.callback(
@@ -2326,6 +2593,47 @@ def update_economics(unit, date_range, refinery_type, margin_metric, display_mod
         price_recs,
         subtitle,
     )
+
+
+@app.callback(
+    Output("econ-price-products", "options"),
+    Output("econ-price-products", "value"),
+    Input("econ-refinery-type", "value"),
+    Input("econ-price-preset", "value"),
+    State("econ-price-products", "value"),
+)
+def update_econ_price_products(refinery_type, preset, current):
+    """Refresh multi-select options when model/preset changes; keep custom picks."""
+    margins = FRAMES.get("margins", pd.DataFrame())
+    refinery = refinery_type or "Fuel-oriented refineries"
+    options = price_product_options(margins, refinery)
+    # Custom keeps whatever is still valid for this model; presets replace selection.
+    values = resolve_price_selection(
+        margins,
+        refinery_type=refinery,
+        preset=preset or "refined",
+        current=current or [],
+    )
+    return options, values
+
+
+@app.callback(
+    Output("econ-price-chart", "figure"),
+    Input("date-range-select", "value"),
+    Input("econ-refinery-type", "value"),
+    Input("econ-price-products", "value"),
+    Input("econ-price-mode", "value"),
+)
+def update_econ_price_chart(date_range, refinery_type, products, price_mode):
+    margins = FRAMES.get("margins", pd.DataFrame())
+    fig = fig_price_grapher(
+        margins,
+        refinery_type=refinery_type or "Fuel-oriented refineries",
+        products=products or [],
+        price_mode=price_mode or "rmb_mt",
+        date_range=date_range or "2y",
+    )
+    return _apply_dark(fig)
 
 
 @app.callback(
@@ -2855,14 +3163,18 @@ def update_crude_imports(unit, date_range, trade, period):
     Input("unit-select", "value"),
     Input("date-range-select", "value"),
     Input("oil-grade-city", "value"),
+    Input("oil-grade-bar-mode", "value"),
 )
-def update_oil_grade(unit, date_range, city):
+def update_oil_grade(unit, date_range, city, bar_mode):
     df = FRAMES.get("processing_oil_grade", pd.DataFrame())
     city = city or "All"
     unit = unit if unit in ("kt", "kbd") else "kt"
+    mode = bar_mode or "stack"
     return (
         _apply_dark(
-            fig_oil_grade_totals(df, city=city, date_range=date_range, unit=unit)
+            fig_oil_grade_totals(
+                df, city=city, date_range=date_range, unit=unit, bar_mode=mode
+            )
         ),
         _apply_dark(
             fig_oil_grade_city_bars(df, date_range=date_range, unit=unit)

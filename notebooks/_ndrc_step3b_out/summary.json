@@ -1,0 +1,145 @@
+{
+  "break_date": "2022-03-01",
+  "interaction": [
+    {
+      "band": "normal_40_80",
+      "n": 110,
+      "slope_pre": 1.2397323527601078,
+      "slope_post": 1.4125716146650567,
+      "d_slope": 0.1728392619049488,
+      "t_d_slope": 1.6010314261600245,
+      "product": "gasoline"
+    },
+    {
+      "band": "taper_80_130",
+      "n": 69,
+      "slope_pre": 1.017318721862134,
+      "slope_post": 0.8884286131335728,
+      "d_slope": -0.12889010872856121,
+      "t_d_slope": -0.3241725447058649,
+      "product": "gasoline"
+    },
+    {
+      "band": "normal_40_80",
+      "n": 110,
+      "slope_pre": 1.1943535587508565,
+      "slope_post": 1.3603241255114193,
+      "d_slope": 0.16597056676056288,
+      "t_d_slope": 1.5987463391252126,
+      "product": "diesel"
+    },
+    {
+      "band": "taper_80_130",
+      "n": 69,
+      "slope_pre": 0.9736281100986381,
+      "slope_post": 0.8549622840865303,
+      "d_slope": -0.11866582601210784,
+      "t_d_slope": -0.3102393050272193,
+      "product": "diesel"
+    }
+  ],
+  "best_breaks": [
+    {
+      "product": "gasoline",
+      "best_break": "2020-06-29",
+      "days_from_theory": 610
+    },
+    {
+      "product": "diesel",
+      "best_break": "2020-06-29",
+      "days_from_theory": 610
+    }
+  ],
+  "scorecard": [
+    {
+      "product": "gasoline",
+      "slope_40_80_pre": 1.239732352760109,
+      "slope_40_80_post": 1.4125716146650558,
+      "slope_80_130_pre": 1.017318721862135,
+      "slope_80_130_post": 0.8884286131335741,
+      "post_r2_using_pre_slopes": 0.8203498456430293,
+      "post_r2_using_post_slopes": 0.835865615342814,
+      "r2_gap": 0.015515769699784743,
+      "post_mae_using_pre_slopes": 86.41904057861124
+    },
+    {
+      "product": "diesel",
+      "slope_40_80_pre": 1.1943535587508574,
+      "slope_40_80_post": 1.3603241255114178,
+      "slope_80_130_pre": 0.9736281100986391,
+      "slope_80_130_post": 0.854962284086531,
+      "post_r2_using_pre_slopes": 0.821624443699257,
+      "post_r2_using_post_slopes": 0.8360713768379417,
+      "r2_gap": 0.014446933138684726,
+      "post_mae_using_pre_slopes": 82.9207741459164
+    }
+  ],
+  "best_weights": [
+    {
+      "product": "diesel",
+      "sample": "post",
+      "weights": "100/0",
+      "r2_delta": 0.8840158195226909,
+      "dir_hit": 0.819047619047619,
+      "slope_40_80": 1.2514872602552225
+    },
+    {
+      "product": "diesel",
+      "sample": "pre",
+      "weights": "100/0",
+      "r2_delta": 0.5202908437103149,
+      "dir_hit": 0.703125,
+      "slope_40_80": 1.1558075649244886
+    },
+    {
+      "product": "gasoline",
+      "sample": "post",
+      "weights": "100/0",
+      "r2_delta": 0.8875304534098756,
+      "dir_hit": 0.8285714285714286,
+      "slope_40_80": 1.3000199437073432
+    },
+    {
+      "product": "gasoline",
+      "sample": "pre",
+      "weights": "100/0",
+      "r2_delta": 0.5210056694378533,
+      "dir_hit": 0.7109375,
+      "slope_40_80": 1.1999343700334766
+    }
+  ],
+  "rolling_slope_tail": [
+    {
+      "product": "gasoline",
+      "band": "normal_40_80",
+      "last_end": "2026-07-17",
+      "last_slope": 1.4681161309660198,
+      "last_r2": 0.8843869429721641,
+      "slope_at_2022": 1.1475786467558557
+    },
+    {
+      "product": "gasoline",
+      "band": "taper_80_130",
+      "last_end": "2026-11-13",
+      "last_slope": 0.8140397762915905,
+      "last_r2": 0.838288597807672,
+      "slope_at_2022": 1.1481233438194685
+    },
+    {
+      "product": "diesel",
+      "band": "normal_40_80",
+      "last_end": "2026-07-17",
+      "last_slope": 1.4153192798396201,
+      "last_r2": 0.8854462091337558,
+      "slope_at_2022": 1.1057294143436374
+    },
+    {
+      "product": "diesel",
+      "band": "taper_80_130",
+      "last_end": "2026-11-13",
+      "last_slope": 0.783094191861344,
+      "last_r2": 0.8389970392806927,
+      "slope_at_2022": 1.1052067656019153
+    }
+  ]
+}

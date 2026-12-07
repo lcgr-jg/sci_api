@@ -1,0 +1,35 @@
+{
+  "total": 267,
+  "regular_adjust": 171,
+  "regular_no_change": 57,
+  "irregular": 39,
+  "open": [
+    {
+      "prev_end": "2026-11-13 00:00:00",
+      "end": "2026-11-25 00:00:00",
+      "wd_length": 8,
+      "changed": false,
+      "n_skip_slots": 0,
+      "regular": false,
+      "status": "open_window",
+      "announcement_is_workday": true,
+      "delta_gasoline": NaN,
+      "level_gasoline": NaN,
+      "delta_diesel": NaN,
+      "level_diesel": NaN
+    }
+  ],
+  "wd_length_counts": {
+    "1": 1,
+    "8": 2,
+    "9": 16,
+    "10": 228,
+    "11": 15,
+    "19": 1,
+    "21": 4
+  },
+  "irregular_status_counts": {
+    "irregular_gap": 38,
+    "open_window": 1
+  }
+}

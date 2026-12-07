@@ -1,0 +1,5 @@
+date,level_gas,delta_gas,abs_delta_gas,flag_gas,product_gas,level_dsl,delta_dsl,abs_delta_dsl,flag_dsl,product_dsl,both_moved,delta_gap
+2016-01-13,6730.0,,,first_obs_or_nan,gasoline,5785.0,,,first_obs_or_nan,diesel,False,
+2020-03-18,6830.0,-1015.0,1015.0,huge_delta_suspect_level_reset,gasoline,5905.0,-975.0,975.0,huge_delta_suspect_level_reset,diesel,True,40.0
+2026-03-24,10645.0,1160.0,1160.0,huge_delta_suspect_level_reset,gasoline,9575.0,1115.0,1115.0,huge_delta_suspect_level_reset,diesel,True,45.0
+2026-07-03,8915.0,-950.0,950.0,huge_delta_suspect_level_reset,gasoline,7910.0,-915.0,915.0,huge_delta_suspect_level_reset,diesel,True,35.0

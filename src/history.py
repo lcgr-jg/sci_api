@@ -11,6 +11,7 @@ from src.transforms import (
     build_consumption_national,
     build_kerosene_refueling_national,
     merge_balance_monthly,
+    merge_balance_sheet,
     merge_consumption,
     merge_crude_output,
     merge_crude_port_shipping,
@@ -33,6 +34,7 @@ from src.transforms import (
     merge_weekly_summaries,
     package_to_frames,
     parse_balance_monthly,
+    parse_balance_sheet,
     parse_consumption,
     parse_crude_import_quotas,
     parse_crude_output,
@@ -166,6 +168,7 @@ def fetch_merged_history(
     profit_parts = []
     stocks_parts = []
     balance_parts = []
+    balance_full_parts = []
     consumption_parts = []
     refueling_parts = []
     provincial_processing_parts = []
@@ -204,7 +207,9 @@ def fetch_merged_history(
         weekly_chemical_parts.append(parse_weekly_chemical(_find("weekly", "summary")))
         profit_parts.append(parse_profit_model(_find("profit", "model")))
         stocks_parts.append(parse_shandong_stocks(_find("stocks")))
-        balance_parts.append(parse_balance_monthly(_find("balance")))
+        bal_sheet = _find("balance")
+        balance_full_parts.append(parse_balance_sheet(bal_sheet))
+        balance_parts.append(parse_balance_monthly(bal_sheet))
         consumption_parts.append(parse_consumption(_find("consumption"), calendar_year=pub_year))
         refueling_parts.append(
             parse_kerosene_refueling(_find("kerosene", "refueling"), calendar_year=pub_year)
@@ -318,7 +323,15 @@ def fetch_merged_history(
     petchem_weekly = merge_weekly_chemical(weekly_chemical_parts)
     margins = merge_profit_models(profit_parts)
     stocks = merge_shandong_stocks(stocks_parts)
-    balance_monthly = merge_balance_monthly(balance_parts)
+    balance_full = merge_balance_sheet(balance_full_parts)
+    # Prefer thin frame derived from merged full history (longer actual span).
+    from src.transforms import balance_monthly_from_full
+
+    balance_monthly = (
+        balance_monthly_from_full(balance_full)
+        if not balance_full.empty
+        else merge_balance_monthly(balance_parts)
+    )
     consumption = merge_consumption(consumption_parts)
     consumption_national = build_consumption_national(consumption)
     kerosene_refueling = merge_kerosene_refueling(refueling_parts)
@@ -415,6 +428,7 @@ def fetch_merged_history(
     base_frames["petchem_inventories"] = petchem_inventories
     base_frames["shandong_stocks"] = stocks
     base_frames["shandong_stocks_total"] = shandong_stocks_totals(stocks)
+    base_frames["balance_full"] = balance_full
     base_frames["balance_monthly"] = balance_monthly
     base_frames["consumption"] = consumption
     base_frames["consumption_national"] = consumption_national

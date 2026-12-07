@@ -1,0 +1,153 @@
+{
+  "50/50": {
+    "n_days": 1963,
+    "first": "2019-04-15",
+    "last": "2026-11-25",
+    "latest_usd": 90.5,
+    "latest_cny_t": 4428.0277115
+  },
+  "100/0": {
+    "n_days": 2807,
+    "first": "2016-01-13",
+    "last": "2026-11-25",
+    "latest_usd": 90.98,
+    "latest_cny_t": 4451.5133833400005
+  },
+  "0/100": {
+    "n_days": 1964,
+    "first": "2019-04-15",
+    "last": "2026-11-25",
+    "latest_usd": 90.02,
+    "latest_cny_t": 4404.542039659999
+  },
+  "70/30": {
+    "n_days": 1963,
+    "first": "2019-04-15",
+    "last": "2026-11-25",
+    "latest_usd": 90.692,
+    "latest_cny_t": 4437.421980235999
+  },
+  "default_adjust_windows": {
+    "n": 171,
+    "with_basket": 128,
+    "missing_basket": 43
+  },
+  "recent": [
+    {
+      "end": "2026-07-31 00:00:00",
+      "status": "adjust",
+      "n_basket_days": 10,
+      "basket_usd_avg": 84.3404,
+      "usdcny_avg": 6.76619,
+      "basket_cny_t_avg": 4183.04419645265,
+      "d_basket_cny_t": 416.91360821610033,
+      "delta_gasoline": 685.0,
+      "delta_diesel": 655.0
+    },
+    {
+      "end": "2026-08-14 00:00:00",
+      "status": "adjust",
+      "n_basket_days": 10,
+      "basket_usd_avg": 82.96790000000001,
+      "usdcny_avg": 6.74742,
+      "basket_cny_t_avg": 4103.408487203449,
+      "d_basket_cny_t": -79.63570924920077,
+      "delta_gasoline": -230.0,
+      "delta_diesel": -220.0
+    },
+    {
+      "end": "2026-08-28 00:00:00",
+      "status": "adjust",
+      "n_basket_days": 10,
+      "basket_usd_avg": 89.90155,
+      "usdcny_avg": 6.72752,
+      "basket_cny_t_avg": 4433.26733363385,
+      "d_basket_cny_t": 329.8588464304012,
+      "delta_gasoline": 375.0,
+      "delta_diesel": 360.0
+    },
+    {
+      "end": "2026-09-11 00:00:00",
+      "status": "adjust",
+      "n_basket_days": 10,
+      "basket_usd_avg": 100.89380000000001,
+      "usdcny_avg": 6.713850000000001,
+      "basket_cny_t_avg": 4965.0706952231,
+      "d_basket_cny_t": 531.80336158925,
+      "delta_gasoline": 260.0,
+      "delta_diesel": 250.0
+    },
+    {
+      "end": "2026-09-25 00:00:00",
+      "status": "adjust",
+      "n_basket_days": 9,
+      "basket_usd_avg": 109.87572222222222,
+      "usdcny_avg": 6.705911111111111,
+      "basket_cny_t_avg": 5400.938981013444,
+      "d_basket_cny_t": 435.8682857903441,
+      "delta_gasoline": 395.0,
+      "delta_diesel": 385.0
+    },
+    {
+      "end": "2026-10-30 00:00:00",
+      "status": "irregular_gap",
+      "n_basket_days": 20,
+      "basket_usd_avg": 109.89647500000001,
+      "usdcny_avg": 6.684060000000001,
+      "basket_cny_t_avg": 5384.049503946475,
+      "d_basket_cny_t": -16.889477066969448,
+      "delta_gasoline": 345.0,
+      "delta_diesel": 335.0
+    },
+    {
+      "end": "2026-11-13 00:00:00",
+      "status": "adjust",
+      "n_basket_days": 10,
+      "basket_usd_avg": 96.2911,
+      "usdcny_avg": 6.670620000000001,
+      "basket_cny_t_avg": 4708.0535737476,
+      "d_basket_cny_t": -675.9959301988747,
+      "delta_gasoline": -645.0,
+      "delta_diesel": -625.0
+    },
+    {
+      "end": "2026-11-25 00:00:00",
+      "status": "open_window",
+      "n_basket_days": 8,
+      "basket_usd_avg": 91.4495625,
+      "usdcny_avg": 6.67115,
+      "basket_cny_t_avg": 4471.8426082435635,
+      "d_basket_cny_t": -236.21096550403672,
+      "delta_gasoline": NaN,
+      "delta_diesel": NaN
+    }
+  ],
+  "corr_d_basket_vs_d_gasoline": 0.9136050902280765,
+  "corr_d_basket_vs_d_diesel": 0.9135874250349025,
+  "weight_corr": {
+    "50/50": {
+      "50/50": 1.0,
+      "100/0": 0.948,
+      "0/100": 0.967,
+      "70/30": 0.992
+    },
+    "100/0": {
+      "50/50": 0.948,
+      "100/0": 1.0,
+      "0/100": 0.835,
+      "70/30": 0.98
+    },
+    "0/100": {
+      "50/50": 0.967,
+      "100/0": 0.835,
+      "0/100": 1.0,
+      "70/30": 0.928
+    },
+    "70/30": {
+      "50/50": 0.992,
+      "100/0": 0.98,
+      "0/100": 0.928,
+      "70/30": 1.0
+    }
+  }
+}

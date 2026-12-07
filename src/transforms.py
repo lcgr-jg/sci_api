@@ -298,8 +298,10 @@ def parse_crude_output(sheet: dict) -> pd.DataFrame:
     if df.empty:
         return pd.DataFrame(columns=cols)
 
-    df["month_start"] = pd.to_datetime(df["Date"], errors="coerce").dt.normalize()
+    # Date may be ISO or Excel serial (same SCI pack quirk as oil-grade / vehicles).
+    df["month_start"] = _parse_sci_month(df["Date"]).dt.to_period("M").dt.to_timestamp()
     df = df.dropna(subset=["month_start"])
+    df = df[df["month_start"] >= pd.Timestamp("2020-01-01")]
     df = df[df["Province"].astype(str) != "Total"]
 
     field_cols = [
@@ -470,10 +472,218 @@ def merge_shandong_stocks(parts: list[pd.DataFrame]) -> pd.DataFrame:
     return _dedupe_time_series(merged, ["week_start", "region", "product"], "week_start")
 
 
+# Full SCI 01.Balance sheet — product prefixes for column → (product, metric).
+_BALANCE_PRODUCT_PREFIXES: tuple[tuple[str, str], ...] = (
+    ("Crude oil ", "Crude"),
+    ("Gasoline ", "Gasoline"),
+    ("Diesel ", "Diesel"),
+    ("Kerosene ", "Kerosene"),
+    ("Naphtha ", "Naphtha"),
+)
+_BALANCE_CDU_METRICS = {
+    "CDU capacity": ("Crude", "CDU capacity"),
+    "CDU operating rate": ("Crude", "CDU operating rate"),
+}
+_BALANCE_FULL_COLS = [
+    "month_start",
+    "period_label",
+    "is_forecast",
+    "is_annual",
+    "product",
+    "metric",
+    "value",
+]
+
+
+def _parse_balance_period(raw: object) -> tuple[pd.Timestamp | None, str, bool, bool]:
+    """
+    Parse Balance Date values into (month_start, label, is_forecast, is_annual).
+
+    Handles Excel serials, ISO months, monthly forecasts like 2026/10E, and
+    annuals like 2025.0 / 2026E.
+    """
+    s = str(raw).strip()
+    if not s or s.lower() in {"nan", "none"}:
+        return None, s, False, False
+
+    # Monthly forecast: 2026/10E or 2027/1E
+    m = re.fullmatch(r"(20\d{2})/(\d{1,2})\s*E", s, flags=re.IGNORECASE)
+    if m:
+        year, month = int(m.group(1)), int(m.group(2))
+        ts = pd.Timestamp(year=year, month=month, day=1)
+        return ts, f"{year}-{month:02d}E", True, False
+
+    # Annual: 2025.0 / 2026E / 2025
+    m = re.fullmatch(r"(20\d{2})(?:\.0)?(E)?", s, flags=re.IGNORECASE)
+    if m:
+        year = int(m.group(1))
+        is_fc = bool(m.group(2))
+        ts = pd.Timestamp(year=year, month=1, day=1)
+        label = f"{year}E" if is_fc else str(year)
+        return ts, label, is_fc, True
+
+    # Excel serial or ISO via shared helper.
+    ts = _parse_sci_month(pd.Series([raw])).iloc[0]
+    if pd.isna(ts):
+        return None, s, False, False
+    ts = pd.Timestamp(ts).to_period("M").to_timestamp()
+    return ts, ts.strftime("%Y-%m"), False, False
+
+
+def _balance_column_to_product_metric(col: str) -> tuple[str, str] | None:
+    col = str(col).strip()
+    if col in _BALANCE_CDU_METRICS:
+        return _BALANCE_CDU_METRICS[col]
+    for prefix, product in _BALANCE_PRODUCT_PREFIXES:
+        if col.startswith(prefix):
+            return product, col[len(prefix) :]
+    return None
+
+
+def parse_balance_sheet(sheet: dict) -> pd.DataFrame:
+    """
+    Full SCI Balance sheet → long rows for the Balance tab.
+
+    Includes monthly actuals, monthly forecasts (*E), and annual summary rows.
+    """
+    df = pd.DataFrame(sheet.get("DataList", []))
+    if df.empty or "Date" not in df.columns:
+        return pd.DataFrame(columns=_BALANCE_FULL_COLS)
+
+    df = df.rename(columns={c: str(c).strip() for c in df.columns})
+    metric_cols = [c for c in df.columns if c != "Date" and _balance_column_to_product_metric(c)]
+    rows: list[dict] = []
+    for _, raw in df.iterrows():
+        month_start, label, is_fc, is_annual = _parse_balance_period(raw["Date"])
+        if month_start is None:
+            continue
+        for col in metric_cols:
+            parsed = _balance_column_to_product_metric(col)
+            if parsed is None:
+                continue
+            product, metric = parsed
+            val = pd.to_numeric(raw.get(col), errors="coerce")
+            if pd.isna(val):
+                continue
+            rows.append(
+                {
+                    "month_start": month_start,
+                    "period_label": label,
+                    "is_forecast": bool(is_fc),
+                    "is_annual": bool(is_annual),
+                    "product": product,
+                    "metric": metric,
+                    "value": float(val),
+                }
+            )
+    if not rows:
+        return pd.DataFrame(columns=_BALANCE_FULL_COLS)
+    return (
+        pd.DataFrame(rows)[_BALANCE_FULL_COLS]
+        .sort_values(["is_annual", "month_start", "product", "metric"])
+        .reset_index(drop=True)
+    )
+
+
+def merge_balance_sheet(parts: list[pd.DataFrame]) -> pd.DataFrame:
+    """
+    Merge Balance snapshots across history packs.
+
+    Actual monthly rows from older year-ends fill history; later packs win on
+    conflicts. Forecasts never overwrite actuals. Annual rows kept from latest.
+    """
+    if not parts:
+        return pd.DataFrame(columns=_BALANCE_FULL_COLS)
+    # Tag source order so keep=last prefers later packs.
+    tagged = []
+    for i, part in enumerate(parts):
+        if part is None or part.empty:
+            continue
+        p = part.copy()
+        p["_src"] = i
+        tagged.append(p)
+    if not tagged:
+        return pd.DataFrame(columns=_BALANCE_FULL_COLS)
+    merged = pd.concat(tagged, ignore_index=True)
+
+    monthly = merged[~merged["is_annual"]].copy()
+    annuals = merged[merged["is_annual"]].copy()
+
+    # Split so forecasts cannot clobber actuals for the same month/metric.
+    actuals = monthly[~monthly["is_forecast"]]
+    forecasts = monthly[monthly["is_forecast"]]
+    actuals = (
+        actuals.sort_values(["month_start", "product", "metric", "_src"])
+        .drop_duplicates(subset=["month_start", "product", "metric"], keep="last")
+    )
+    # Drop forecast rows that collide with an actual month.
+    if not actuals.empty and not forecasts.empty:
+        keys = actuals[["month_start", "product", "metric"]].drop_duplicates()
+        keys["_has_actual"] = True
+        forecasts = forecasts.merge(
+            keys, on=["month_start", "product", "metric"], how="left"
+        )
+        forecasts = forecasts[forecasts["_has_actual"].isna()].drop(
+            columns=["_has_actual"]
+        )
+    forecasts = (
+        forecasts.sort_values(["month_start", "product", "metric", "_src"])
+        .drop_duplicates(subset=["month_start", "product", "metric"], keep="last")
+    )
+    annuals = (
+        annuals.sort_values(["month_start", "product", "metric", "_src"])
+        .drop_duplicates(subset=["period_label", "product", "metric"], keep="last")
+    )
+
+    out = pd.concat([actuals, forecasts, annuals], ignore_index=True)
+    out = out.drop(columns=["_src"], errors="ignore")
+    return (
+        out[_BALANCE_FULL_COLS]
+        .sort_values(["is_annual", "month_start", "is_forecast", "product", "metric"])
+        .reset_index(drop=True)
+    )
+
+
+def balance_monthly_from_full(balance_full: pd.DataFrame) -> pd.DataFrame:
+    """Thin Crude Runs frame derived from the full Balance long table."""
+    cols = [
+        "month_start",
+        "crude_processing_kt",
+        "cdu_operating_rate",
+        "gasoline_stocks_kt",
+        "diesel_stocks_kt",
+    ]
+    if balance_full.empty:
+        return pd.DataFrame(columns=cols)
+
+    monthly = balance_full[(~balance_full["is_annual"]) & (~balance_full["is_forecast"])]
+    want = {
+        ("Crude", "processing volume"): "crude_processing_kt",
+        ("Crude", "CDU operating rate"): "cdu_operating_rate",
+        ("Gasoline", "ending stocks"): "gasoline_stocks_kt",
+        ("Diesel", "ending stocks"): "diesel_stocks_kt",
+    }
+    frames: list[pd.DataFrame] = []
+    for (product, metric), col in want.items():
+        sub = monthly[
+            (monthly["product"] == product) & (monthly["metric"] == metric)
+        ][["month_start", "value"]].rename(columns={"value": col})
+        frames.append(sub)
+    if not frames:
+        return pd.DataFrame(columns=cols)
+    out = frames[0]
+    for fr in frames[1:]:
+        out = out.merge(fr, on="month_start", how="outer")
+    return out.sort_values("month_start").reset_index(drop=True)
+
+
 def parse_balance_monthly(sheet: dict) -> pd.DataFrame:
     """Monthly national balances — processing, utilisation, product stocks."""
-    df = pd.DataFrame(sheet.get("DataList", []))
-    if df.empty:
+    return balance_monthly_from_full(parse_balance_sheet(sheet))
+
+
+def merge_balance_monthly(parts: list[pd.DataFrame]) -> pd.DataFrame:
+    if not parts:
         return pd.DataFrame(
             columns=[
                 "month_start",
@@ -483,26 +693,6 @@ def parse_balance_monthly(sheet: dict) -> pd.DataFrame:
                 "diesel_stocks_kt",
             ]
         )
-
-    df["month_start"] = pd.to_datetime(df["Date"], errors="coerce")
-    # Keep monthly rows only (exclude annual totals like 2025.0 / 2026E).
-    df = df[df["Date"].astype(str).str.contains("-", na=False)]
-    df = df[df["month_start"].notna()]
-
-    col_map = {
-        "Crude oil processing volume": "crude_processing_kt",
-        "CDU operating rate": "cdu_operating_rate",
-        "Gasoline ending stocks": "gasoline_stocks_kt",
-        "Diesel ending stocks": "diesel_stocks_kt",
-    }
-    keep = ["month_start"] + [c for c in col_map if c in df.columns]
-    out = df[keep].rename(columns=col_map)
-    return out.sort_values("month_start").reset_index(drop=True)
-
-
-def merge_balance_monthly(parts: list[pd.DataFrame]) -> pd.DataFrame:
-    if not parts:
-        return parse_balance_monthly({"DataList": []})
     merged = pd.concat(parts, ignore_index=True)
     return _dedupe_time_series(merged, ["month_start"], "month_start")
 
@@ -1079,13 +1269,23 @@ def merge_refined_export_shipping(parts: list[pd.DataFrame]) -> pd.DataFrame:
 
 def _parse_sci_month(values: pd.Series) -> pd.Series:
     """
-    Parse SCI sheet Month values.
+    Parse SCI Month/Date values used across monthly sheets.
 
     Older datapacks use ISO dates (YYYY-MM-DD). From ~2026-09-04 the API
     switched some sheets to Excel serial day numbers (e.g. 46023 → 2026-01-01).
+
+    Important: plain pd.to_datetime(serial_int) treats the number as ns since
+    the Unix epoch → 1970-01-01. That bug hit oil-grade and vehicle mobility
+    frames on Full history — keep this helper as the single entry point.
     """
+    # ISO first (strict), then Excel serial — never bare to_datetime on ints.
     iso = pd.to_datetime(values, format="%Y-%m-%d", errors="coerce")
+    # Also accept ISO datetimes with time component if present.
+    iso = iso.fillna(pd.to_datetime(values, format="%Y-%m-%dT%H:%M:%S", errors="coerce"))
     serial = pd.to_numeric(values, errors="coerce")
+    # Ignore placeholder / tiny serials (0, 1, …) that map near 1900.
+    # 40000 ≈ 2009-07; desk monthly history for these sheets starts ~2021.
+    serial = serial.where(serial >= 40000)
     from_serial = pd.to_datetime(
         serial, unit="D", origin="1899-12-30", errors="coerce"
     )
@@ -1496,9 +1696,12 @@ def parse_processing_by_oil_grade(sheet: dict) -> pd.DataFrame:
     if "Month" not in df.columns or "City" not in df.columns:
         return pd.DataFrame(columns=cols)
 
-    df["month_start"] = pd.to_datetime(df["Month"], errors="coerce").dt.normalize()
+    # Month may be ISO or Excel serial depending on datapack vintage.
+    df["month_start"] = _parse_sci_month(df["Month"]).dt.to_period("M").dt.to_timestamp()
     df["city"] = df["City"].astype(str).str.strip()
     df = df.dropna(subset=["month_start", "city"])
+    # Defensive: drop epoch / pre-history artifacts if a pack still mis-parses.
+    df = df[df["month_start"] >= pd.Timestamp("2020-01-01")]
 
     grade_cols = [c for c in df.columns if c not in ("Month", "City", "month_start", "city")]
     rows: list[dict] = []
@@ -1639,11 +1842,12 @@ def parse_vehicle_sales_passenger(sheet: dict) -> pd.DataFrame:
         return pd.DataFrame(columns=cols)
 
     out = pd.DataFrame()
-    out["month_start"] = pd.to_datetime(df["Date"], errors="coerce").dt.normalize()
+    out["month_start"] = _parse_sci_month(df["Date"]).dt.to_period("M").dt.to_timestamp()
     out["province"] = df[geo_col].astype(str).str.strip()
     for src, dst in _PASSENGER_POWERTRAIN_COLS.items():
         out[dst] = pd.to_numeric(df[src], errors="coerce") if src in df.columns else pd.NA
     out = out.dropna(subset=["month_start", "province"])
+    out = out[out["month_start"] >= pd.Timestamp("2020-01-01")]
     return out[cols].sort_values(["month_start", "province"]).reset_index(drop=True)
 
 
@@ -1660,12 +1864,13 @@ def parse_vehicle_sales_commercial(sheet: dict) -> pd.DataFrame:
         return pd.DataFrame(columns=cols)
 
     out = pd.DataFrame()
-    out["month_start"] = pd.to_datetime(df["Date"], errors="coerce").dt.normalize()
+    out["month_start"] = _parse_sci_month(df["Date"]).dt.to_period("M").dt.to_timestamp()
     out["province"] = df["Province"].astype(str).str.strip()
     out["vehicle_type"] = df["Vehicle type"].astype(str).str.strip()
     for src, dst in _COMMERCIAL_FUEL_COLS.items():
         out[dst] = pd.to_numeric(df[src], errors="coerce") if src in df.columns else pd.NA
     out = out.dropna(subset=["month_start", "province", "vehicle_type"])
+    out = out[out["month_start"] >= pd.Timestamp("2020-01-01")]
     return (
         out[cols]
         .sort_values(["month_start", "province", "vehicle_type"])
@@ -1720,12 +1925,13 @@ def parse_vehicle_possession_commercial(sheet: dict) -> pd.DataFrame:
         return pd.DataFrame(columns=cols)
 
     out = pd.DataFrame()
-    out["month_start"] = pd.to_datetime(df["Date"], errors="coerce").dt.normalize()
+    out["month_start"] = _parse_sci_month(df["Date"]).dt.to_period("M").dt.to_timestamp()
     out["province"] = df["Province"].astype(str).str.strip()
     out["vehicle_type"] = df["Vehicle type"].astype(str).str.strip()
     for src, dst in _COMMERCIAL_FUEL_COLS.items():
         out[dst] = pd.to_numeric(df[src], errors="coerce") if src in df.columns else pd.NA
     out = out.dropna(subset=["month_start", "province", "vehicle_type"])
+    out = out[out["month_start"] >= pd.Timestamp("2020-01-01")]
     return (
         out[cols]
         .sort_values(["month_start", "province", "vehicle_type"])
